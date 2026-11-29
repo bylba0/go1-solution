@@ -153,6 +153,67 @@ def test_odom_and_tf_format_rate_and_nan_inputs():
         node.destroy_node()
 
 
+@pytest.mark.parametrize('missing', ['imu', 'joints'])
+def test_sensor_stamps_stop_on_single_stream_loss_and_resume(missing):
+    node = _node(use_sim_time=True, stamp_from_sensors=True, publish_rate=200.0)
+    cap = _Capture(node)
+    imu_lag, joint_lag = (0.013, 0.002) if missing == 'imu' else (0.002, 0.013)
+    expected_stamps = []
+
+    def feed(t, *, outage=None, leg_offset=0.0):
+        imu = _imu(t - imu_lag)
+        joints = _joints(t - joint_lag)
+        for i, name in enumerate(joints.name):
+            if '_thigh_' in name:
+                joints.position[i] += 0.6 * (t - 1.0) + leg_offset
+        if outage == 'stale':
+            (imu if missing == 'imu' else joints).header.stamp = _stamp(t - 0.2)
+        elif outage == 'invalid':
+            if missing == 'imu':
+                imu.orientation.w = math.nan
+            else:
+                joints.position[0] = math.inf
+        if outage != 'missing' or missing != 'imu':
+            node._on_imu(imu)
+        if outage != 'missing' or missing != 'joints':
+            node._on_joints(joints)
+        if outage is None:
+            expected_stamps.append(_stamp(t - max(imu_lag, joint_lag)))
+
+    def planar_position(odom):
+        return (odom.pose.pose.position.x, odom.pose.pose.position.y)
+
+    try:
+        _run(node, cap, 1.0, 1.2, feed)
+        assert len(cap.odom) > 1
+        n_before = len(cap.odom)
+        last = cap.odom[-1]
+        assert abs(last.twist.twist.linear.x) > 0.01
+        _run(node, cap, 1.2, 1.5, lambda t: feed(t, outage='missing'))
+        _run(node, cap, 1.5, 1.55, lambda t: feed(t, outage='stale'))
+        _run(node, cap, 1.55, 1.6, lambda t: feed(t, outage='invalid'))
+        assert len(cap.tf) == len(cap.odom) == n_before
+        tf_stamp = cap.tf[-1].transforms[0].header.stamp
+        assert 1.6 - (tf_stamp.sec + tf_stamp.nanosec * 1e-9) > 0.24
+
+        # The legs moved during the gap. The first recovered sample is an anchor,
+        # not a displacement or twist measurement across the unobserved interval.
+        _run(node, cap, 1.6, 1.605, lambda t: feed(t, leg_offset=0.2))
+        assert len(cap.tf) == len(cap.odom) == n_before + 1
+        recovered = cap.odom[-1]
+        assert planar_position(recovered) == planar_position(last)
+        assert recovered.twist.twist.linear.x == recovered.twist.twist.angular.z == 0.0
+
+        _run(node, cap, 1.605, 1.7, lambda t: feed(t, leg_offset=0.2))
+        assert abs(cap.odom[-1].pose.pose.position.x - recovered.pose.pose.position.x) > 0.01
+        assert [o.header.stamp for o in cap.odom] == expected_stamps
+        assert [tf.transforms[0].header.stamp for tf in cap.tf] == expected_stamps
+        stamp_ns = [s.sec * 1_000_000_000 + s.nanosec for s in expected_stamps]
+        assert all(b > a for a, b in zip(stamp_ns, stamp_ns[1:]))
+    finally:
+        node.destroy_node()
+
+
 def test_no_publication_before_sim_time():
     node = _node(use_sim_time=True)
     cap = _Capture(node)

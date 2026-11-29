@@ -1,0 +1,11 @@
+{"episode": 1, "command_mps": 0.5, "success": true, "fallen": false, "forward_m": 3.0007, "lateral_m": -0.1919, "peak_abs_lateral_m": 0.1919, "scored_sim_s": 26.966, "lowcmd_hz_first_5s": 95.2, "lowcmd_max_gap_ms_first_5s": 20.0}
+{"episode": 2, "command_mps": 0.5, "success": true, "fallen": false, "forward_m": 3.0004, "lateral_m": -0.2081, "peak_abs_lateral_m": 0.2081, "scored_sim_s": 26.944, "lowcmd_hz_first_5s": 96.4, "lowcmd_max_gap_ms_first_5s": 12.0}
+{"episode": 3, "command_mps": 0.5, "success": true, "fallen": false, "forward_m": 3.0001, "lateral_m": -0.1993, "peak_abs_lateral_m": 0.1993, "scored_sim_s": 26.936, "lowcmd_hz_first_5s": 96.4, "lowcmd_max_gap_ms_first_5s": 12.0}
+{"episode": 4, "command_mps": 0.5, "success": true, "fallen": false, "forward_m": 3.0003, "lateral_m": -0.2048, "peak_abs_lateral_m": 0.2048, "scored_sim_s": 26.908, "lowcmd_hz_first_5s": 96.4, "lowcmd_max_gap_ms_first_5s": 12.0}
+{"episode": 5, "command_mps": 0.5, "success": true, "fallen": false, "forward_m": 3.0004, "lateral_m": -0.2076, "peak_abs_lateral_m": 0.2076, "scored_sim_s": 26.93, "lowcmd_hz_first_5s": 96.4, "lowcmd_max_gap_ms_first_5s": 12.0}
+{"episode": 6, "command_mps": 0.5, "success": true, "fallen": false, "forward_m": 3.0, "lateral_m": -0.2013, "peak_abs_lateral_m": 0.2013, "scored_sim_s": 26.88, "lowcmd_hz_first_5s": 96.4, "lowcmd_max_gap_ms_first_5s": 12.0}
+{"episode": 7, "command_mps": 0.5, "success": true, "fallen": false, "forward_m": 3.0008, "lateral_m": -0.2083, "peak_abs_lateral_m": 0.2083, "scored_sim_s": 26.928, "lowcmd_hz_first_5s": 96.6, "lowcmd_max_gap_ms_first_5s": 12.0}
+{"episode": 8, "command_mps": 0.5, "success": true, "fallen": false, "forward_m": 3.001, "lateral_m": -0.1998, "peak_abs_lateral_m": 0.1998, "scored_sim_s": 26.926, "lowcmd_hz_first_5s": 96.6, "lowcmd_max_gap_ms_first_5s": 12.0}
+{"episode": 9, "command_mps": 0.5, "success": true, "fallen": false, "forward_m": 3.0005, "lateral_m": -0.2105, "peak_abs_lateral_m": 0.2105, "scored_sim_s": 26.956, "lowcmd_hz_first_5s": 96.6, "lowcmd_max_gap_ms_first_5s": 12.0}
+{"episode": 10, "command_mps": 0.5, "success": true, "fallen": false, "forward_m": 3.0002, "lateral_m": -0.2074, "peak_abs_lateral_m": 0.2074, "scored_sim_s": 26.946, "lowcmd_hz_first_5s": 96.4, "lowcmd_max_gap_ms_first_5s": 12.0}
+{"successful": 10, "total": 10}

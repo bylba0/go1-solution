@@ -15,6 +15,7 @@ from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
+from rclpy.time import Time
 from sensor_msgs.msg import Imu, JointState
 from std_msgs.msg import Float32MultiArray
 from tf2_msgs.msg import TFMessage
@@ -24,6 +25,7 @@ from .core import DEFAULTS, JOINT_NAMES, LEGS, OdometryEstimator, all_finite
 # Разрешённые входы узла. Любая другая подписка (в т.ч. /cmd_vel, истина, /gazebo/*, контакты Gazebo,
 # камеры) — нарушение.
 ALLOWED_INPUT_TOPICS = ('/imu/data', '/joint_states', '/clock', '/foot_force')
+MAX_SENSOR_AGE_NS = 100_000_000
 
 SENSOR_QOS = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=10, reliability=ReliabilityPolicy.RELIABLE,
                         durability=DurabilityPolicy.VOLATILE)
@@ -33,6 +35,14 @@ TF_QOS = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=100, reliability=Reli
 
 def _stamp_to_sec(s):
     return s.sec + s.nanosec * 1e-9
+
+
+def _stamp_to_ns(s):
+    return s.sec * 1_000_000_000 + s.nanosec
+
+
+def _is_new_sensor_stamp(stamp_ns, last_ns, now_ns):
+    return stamp_ns > last_ns and 0 <= now_ns - stamp_ns <= MAX_SENSOR_AGE_NS
 
 
 class OdometryNode(Node):
@@ -46,6 +56,7 @@ class OdometryNode(Node):
         self.odom_frame = dp('odom_frame', 'odom').value
         self.base_frame = dp('base_frame', 'trunk').value
         self.publish_tf = dp('publish_tf', True).value
+        self.stamp_from_sensors = dp('stamp_from_sensors', False).value
         update_rate = float(dp('update_rate', 200.0).value)
         self.pub_period = 1.0 / float(dp('publish_rate', 50.0).value)
         self.use_foot_force = bool(dp('use_foot_force', False).value)
@@ -75,6 +86,7 @@ class OdometryNode(Node):
         self.tf_pub = self.create_publisher(TFMessage, '/tf', TF_QOS) if self.publish_tf else None
         self._next_pub = None
         self._last_valid = None   # (pos, quat, lin, ang)
+        self._imu_stamp_ns = self._joint_stamp_ns = self._estimate_stamp_ns = 0
         self.published = 0
         self._pub_eps = 0.5 / update_rate   # допуск: публикация на ближайшем тике расчёта
         self.create_timer(1.0 / update_rate, self._on_timer)
@@ -104,42 +116,73 @@ class OdometryNode(Node):
             return None
         return [msg.position[i] for i in self._js_index]
 
-    def _feed(self):
+    def _feed(self, now_ns=None):
         while self._imu_msgs:
             m = self._imu_msgs.popleft()
+            stamp = m.header.stamp
+            if now_ns is not None:
+                stamp_ns = _stamp_to_ns(stamp)
+                if not _is_new_sensor_stamp(stamp_ns, self._imu_stamp_ns, now_ns):
+                    continue
+                if m.orientation_covariance[0] < 0.0:  # IMU reports no orientation
+                    continue
             o, w = m.orientation, m.angular_velocity
-            self.est.set_imu(_stamp_to_sec(m.header.stamp), (o.x, o.y, o.z, o.w), (w.x, w.y, w.z))
+            if self.est.set_imu(_stamp_to_sec(stamp), (o.x, o.y, o.z, o.w), (w.x, w.y, w.z)) \
+                    and now_ns is not None:
+                self._imu_stamp_ns = stamp_ns
         m, self._js_msg = self._js_msg, None
         if m is not None:
-            q = self._joint_vector(m)
-            if q is None:
-                self.est.rejected += 1
-            else:
-                self.est.set_joints(_stamp_to_sec(m.header.stamp), q)
+            stamp = m.header.stamp
+            stamp_ns = _stamp_to_ns(stamp) if now_ns is not None else 0
+            if now_ns is None or _is_new_sensor_stamp(stamp_ns, self._joint_stamp_ns, now_ns):
+                q = self._joint_vector(m)
+                if q is None:
+                    self.est.rejected += 1
+                elif self.est.set_joints(_stamp_to_sec(stamp), q) and now_ns is not None:
+                    self._joint_stamp_ns = stamp_ns
         m, self._ff_msg = self._ff_msg, None
         if m is not None and len(m.data) == 4 and all_finite(m.data):
             force = dict(zip(self.foot_force_order, m.data))
             if set(force) == set(LEGS):
                 self.est.set_contacts(self._ff_t, [force[leg] > self.foot_force_threshold for leg in LEGS])
 
+    def _update_estimate(self, t):
+        if not self.est.step(t):
+            return False
+        pos, quat = self.est.position, self.est.orientation
+        lin, ang = self.est.lin_vel, self.est.ang_vel
+        if not all_finite(pos, quat, lin, ang) or abs(float(np.linalg.norm(quat)) - 1.0) >= 1e-6:
+            return False
+        self._last_valid = (pos.copy(), quat.copy(), lin.copy(), ang.copy())
+        return True
+
     def _on_timer(self):
         now = self.get_clock().now()
-        t = now.nanoseconds * 1e-9
-        if t <= 0.0:
+        now_ns = now.nanoseconds
+        if now_ns <= 0:
             return                     # sim time ещё не пришёл
-        self._feed()
-        if self.est.step(t):
-            pos, quat = self.est.position, self.est.orientation
-            lin, ang = self.est.lin_vel, self.est.ang_vel
-            if all_finite(pos, quat, lin, ang) and abs(float(np.linalg.norm(quat)) - 1.0) < 1e-6:
-                self._last_valid = (pos.copy(), quat.copy(), lin.copy(), ang.copy())
+        t = now_ns * 1e-9
+        self._feed(now_ns if self.stamp_from_sensors else None)
+        if self.stamp_from_sensors:
+            # A faster stream cannot advance the estimate past the slower, valid input.
+            stamp_ns = min(self._imu_stamp_ns, self._joint_stamp_ns)
+            if not _is_new_sensor_stamp(stamp_ns, self._estimate_stamp_ns, now_ns):
+                return
+            if self._estimate_stamp_ns and now_ns - self._estimate_stamp_ns > MAX_SENSOR_AGE_NS:
+                self.est.break_integration()
+        updated = self._update_estimate(t)
+        if self.stamp_from_sensors:
+            if not updated:
+                return
+            self._estimate_stamp_ns = stamp_ns
         if self._last_valid is None:
             return
         if self._next_pub is None or t + self._pub_eps >= self._next_pub:
             # следующий момент публикации по sim time; при отставании — без «догоняющей» пачки
             self._next_pub = t + self.pub_period if self._next_pub is None or t - self._next_pub > self.pub_period \
                 else self._next_pub + self.pub_period
-            self._publish(now.to_msg())
+            stamp = Time(nanoseconds=stamp_ns) if self.stamp_from_sensors else now
+            self._publish(stamp.to_msg())
 
     def _publish(self, stamp):
         pos, quat, lin, ang = self._last_valid

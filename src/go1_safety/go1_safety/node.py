@@ -22,7 +22,8 @@ import time
 
 import numpy as np
 import rclpy
-from rclpy.clock import Clock, ClockType
+from rclpy.clock import Clock, ClockType, JumpThreshold
+from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
@@ -62,7 +63,9 @@ class SafetyBlock(Node):
         self.core_lock = threading.Lock()      # SafetyCore: рабочий поток и латч /lowstate
         self.in_lock = threading.Lock()        # слот входа
         self.out_lock = threading.Lock()       # слот готовой выходной позы
-        self.in_raw, self.in_t, self.n_in = None, 0.0, 0
+        self.pending_input, self.n_in = None, 0
+        self.clock_epoch = self.out_epoch = 0
+        self.out_q = self.last_published_q = None
         self.out_bytes, self.out_seq, self.pub_seq = None, 0, 0
         self.out_holding = None
         self.published = threading.Event()
@@ -86,6 +89,11 @@ class SafetyBlock(Node):
         self.create_subscription(LowCmd, in_topic, self._on_cmd_raw, sub_qos, raw=True)
         self.state_sub = self.create_subscription(LowState, state_topic, self._on_state, sub_qos)
 
+        self.clock_jump = self.get_clock().create_jump_callback(
+            JumpThreshold(min_forward=None, min_backward=Duration(nanoseconds=-1), on_clock_change=False),
+            post_callback=self._on_clock_rewind,
+        )
+
         steady = Clock(clock_type=ClockType.STEADY_TIME)
         self.create_timer(self.period, self._publish, clock=steady)
         self.create_timer(self.stats_period, self._log_stats, clock=steady)
@@ -98,6 +106,23 @@ class SafetyBlock(Node):
 
     def _now(self):
         return self.get_clock().now().nanoseconds * 1e-9
+
+    def _on_clock_rewind(self, _jump):
+        # TimeSource invokes this from the executor, possibly under the ROS clock lock.
+        # The worker reads that clock under core_lock, so never acquire any lock here.
+        self.clock_epoch += 1
+
+    def _sync_clock_epoch(self):
+        """Under core_lock, discard old work before the executor may publish again."""
+        epoch = self.clock_epoch
+        if epoch != self.out_epoch:
+            with self.out_lock:
+                self.core.reset_clock(self.last_published_q)
+                out = self.core.step(self._now())
+                if out is not None:
+                    self._set_output_locked(out.q, self.codec.encode(out.q, out.dq, out.kp, out.kd, out.tau))
+                self.out_epoch = epoch
+        return epoch
 
     # ------------------------------------------------------------------ executor: только приём и публикация
     def _on_state(self, msg):
@@ -113,6 +138,7 @@ class SafetyBlock(Node):
         self.published.set()                        # разбудить рабочий поток: можно готовить первую позу
 
     def _on_cmd_raw(self, raw):
+        epoch = self.clock_epoch
         t = self._now()
         w = time.monotonic()
         if self.last_in_wall is not None:
@@ -121,13 +147,14 @@ class SafetyBlock(Node):
         with self.in_lock:
             self.n_in += 1
             if not self.immediate:
-                self.in_raw, self.in_t = raw, t     # старый режим: разбирает рабочий поток, только последнее
+                self.pending_input = epoch, raw, t   # только последнее, с эпохой получения
                 return
         c0 = time.thread_time()
         deadline = time.perf_counter() + self.budget_s
         fields = self._decode(raw)
         try:
             with self.core_lock:
+                self._sync_clock_epoch()
                 with self.out_lock:                 # сначала — поза рабочего потока, если ещё не ушла (порядок расчёта)
                     if self.out_bytes is not None and self.pub_seq != self.out_seq:
                         self._publish_locked()
@@ -143,8 +170,7 @@ class SafetyBlock(Node):
                     return
                 data = self.codec.encode(out.q, out.dq, out.kp, out.kd, out.tau)
                 with self.out_lock:
-                    self.out_bytes = data
-                    self.out_seq += 1
+                    self._set_output_locked(out.q, data)
                     self._publish_locked()
                     self.n_cb_pub += 1
                 self._log_holding(out.holding)
@@ -161,10 +187,15 @@ class SafetyBlock(Node):
             self.get_logger().info('Удержание последней принятой цели (нет входа)' if holding
                                    else 'Вход есть — отрабатываю команды')
 
+    def _set_output_locked(self, q, data):
+        self.out_q, self.out_bytes = q, data
+        self.out_seq += 1
+
     def _publish_locked(self):
         """Опубликовать текущую позу слота. Вызывать только под out_lock — так порядок публикаций = порядок расчёта."""
         p0 = time.perf_counter()
         self.pub.publish(self.out_bytes)            # готовые байты LowCmd, без вычислений
+        self.last_published_q = self.out_q
         self.pub_call_max = max(self.pub_call_max, time.perf_counter() - p0)
         self.pub_seq = self.out_seq
         self.n_pub += 1
@@ -176,6 +207,9 @@ class SafetyBlock(Node):
 
     def _publish(self):
         """Таймер 200 Гц: ровный поток и удержание. Пропускает тик, если только что публиковали и новой позы нет."""
+        if self.clock_epoch != self.out_epoch:
+            with self.core_lock:
+                self._sync_clock_epoch()
         with self.out_lock:
             if self.out_bytes is None:
                 return
@@ -202,11 +236,12 @@ class SafetyBlock(Node):
             c0 = time.thread_time()
             deadline = time.perf_counter() + self.budget_s
             with self.in_lock:
-                raw, t_in = self.in_raw, self.in_t
-                self.in_raw = None
+                pending, self.pending_input = self.pending_input, None
             try:
                 with self.core_lock:
-                    if raw is not None:                 # только при immediate_publish:=false
+                    epoch = self._sync_clock_epoch()
+                    if pending is not None and pending[0] == epoch:   # only in deferred mode
+                        _, raw, t_in = pending
                         fields = self._decode(raw)
                         ok = fields is not None and self.core.on_command(fields, t_in, deadline)
                         if fields is None:
@@ -221,9 +256,8 @@ class SafetyBlock(Node):
                             data = self.codec.encode(out.q, out.dq, out.kp, out.kd, out.tau)
                             with self.out_lock:
                                 # та же поза, что уже опубликована, — не новая: не удваиваем поток (таймер повторит сам)
-                                if data != self.out_bytes:
-                                    self.out_bytes = data
-                                    self.out_seq += 1
+                                if epoch == self.clock_epoch and data != self.out_bytes:
+                                    self._set_output_locked(out.q, data)
                             self._log_holding(out.holding)
                     elif self.core.search is not None:
                         self.core.think(self._now(), deadline)   # предыдущая поза ещё не ушла — только поиск пути
@@ -253,6 +287,7 @@ class SafetyBlock(Node):
         self.running = False
         self.published.set()
         self.worker.join(timeout=1.0)
+        self.clock_jump.unregister()
         return super().destroy_node()
 
 

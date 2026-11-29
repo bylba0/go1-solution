@@ -71,6 +71,10 @@ Judge сам ведёт робота (Gazebo Classic 11 + CHAMP, Highlevel, `/cm
 - Таймер расчёта `update_rate` (sim), публикация `/odom` и TF `odom → trunk` раз в `1/publish_rate` по sim time,
   с одним и тем же stamp (= текущее sim time); до прихода sim time и до первой валидной позы ничего не публикуется;
   публикуется только поза с конечными числами и |q| = 1 ± 1e-6.
+- В T5 тот же узел запускается после готовности робота с `estimator.heading_reference: initial` и
+  `stamp_from_sensors: true`. `/odom` и TF используют более раннюю из свежих валидных меток IMU и суставов:
+  продолжение только одного потока не обновляет TF. Через разрыв данных поза не интегрируется; первый
+  восстановленный отсчёт задаёт новую опору для расчёта скорости. Режим T4 сохраняет метки таймера.
 - Переменные DDS (`ROS_DOMAIN_ID`, `RMW_IMPLEMENTATION`, `CYCLONEDDS_URI`, `ROS_LOCALHOST_ONLY`) не трогает.
 
 ### Параметры `config/odometry.yaml`
@@ -79,6 +83,7 @@ Judge сам ведёт робота (Gazebo Classic 11 + CHAMP, Highlevel, `/cm
 | `imu_topic`, `joint_states_topic`, `foot_force_topic` | `/imu/data`, `/joint_states`, `/foot_force` | входы; узел откажется стартовать, если имя не из белого списка |
 | `odom_topic`, `odom_frame`, `base_frame` | `/odom`, `odom`, `trunk` | контракт ТЗ |
 | `publish_tf` | `true` | TF `odom → trunk` обязателен |
+| `stamp_from_sensors` | `false` | `true` в T5: согласованный stamp из датчиков, оба не старше 100 мс симуляционного времени |
 | `update_rate` | 200 Гц sim | частота расчёта; суставы приходят ~990 Гц, берётся последнее — так узел лёгкий |
 | `publish_rate` | 50 Гц sim | ТЗ: ≥ 20 Гц; запас в 2,5 раза |
 | `use_foot_force` | `false` | `/foot_force` — необязательный сигнал; основной режим без него |

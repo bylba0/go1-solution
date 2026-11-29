@@ -19,5 +19,4 @@ setup(
     maintainer_email='176760298+bylba0@users.noreply.github.com',
     description='Hackathon Go1 bringup',
     license='MIT',
-    entry_points={'console_scripts': ['idle_node = go1_bringup.idle_node:main']},
 )

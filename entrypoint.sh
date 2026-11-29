@@ -4,7 +4,7 @@
 #   T2..T5    — запуск ROS 2-узлов задания (use_sim_time:=true) до остановки контейнера (TERM → SIGINT для launch).
 #   check [clock_wait_s=30] [topic_wait_s=5] — диагностика связи с симулятором: один JSON в stdout,
 #               код 0 — /clock пришёл, 1 — нет, 2 — неверные аргументы.
-#               Задание, которого нет в supported_tasks манифеста, запускает заглушку (пустой узел).
+#               Незаявленное задание — ошибка, код 2.
 #   иначе     — сообщение в stderr, код 2.
 # Всё диагностическое — только в stderr. ROS_DOMAIN_ID, RMW_IMPLEMENTATION, CYCLONEDDS_URI, ROS_LOCALHOST_ONLY
 # задаёт запускатель организаторов — здесь они НЕ перезаписываются (только значение по умолчанию для RMW, если пусто).
@@ -83,15 +83,13 @@ case "${1:-}" in
     exit $?
     ;;
   T2|T3|T4|T5)
-    TASK="$1"
-    source_ros
-    if task_supported "$TASK"; then
-      log "запуск $TASK"
-      run_launch go1_bringup "$(echo "$TASK" | tr 'T' 't').launch.py" use_sim_time:=true
-    else
-      log "$TASK не заявлено в supported_tasks — запускаю заглушку (пустой узел)"
-      run_launch go1_bringup idle.launch.py task:="$TASK" use_sim_time:=true
+    if ! task_supported "$1"; then
+      log "$1 не заявлено в supported_tasks"
+      exit 2
     fi
+    source_ros
+    log "запуск $1"
+    run_launch go1_bringup "${1,,}.launch.py" use_sim_time:=true
     ;;
   check)
     source_ros

@@ -1,0 +1,41 @@
+{
+  "reward": -0.49465325450429964,
+  "episodes": [
+    {
+      "forward_m": 1.2885636970390848,
+      "lateral_m": 0.24156369702749494,
+      "peak_lateral_m": 0.24156369702749494,
+      "mean_abs_lateral_m": 0.12119451011511469,
+      "seconds": 12.0,
+      "fallen": false,
+      "finished": false
+    },
+    {
+      "forward_m": 1.2898144534997376,
+      "lateral_m": 0.2572079413829118,
+      "peak_lateral_m": 0.2573596067515718,
+      "mean_abs_lateral_m": 0.12852556839407323,
+      "seconds": 12.0,
+      "fallen": false,
+      "finished": false
+    },
+    {
+      "forward_m": 1.2444001823842243,
+      "lateral_m": 0.23326066315792168,
+      "peak_lateral_m": 0.23326066315792168,
+      "mean_abs_lateral_m": 0.11627198925606635,
+      "seconds": 12.0,
+      "fallen": false,
+      "finished": false
+    },
+    {
+      "forward_m": 1.3081188382449993,
+      "lateral_m": 0.2813734678582529,
+      "peak_lateral_m": 0.2813734678582529,
+      "mean_abs_lateral_m": 0.14061403124754027,
+      "seconds": 12.0,
+      "fallen": false,
+      "finished": false
+    }
+  ]
+}

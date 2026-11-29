@@ -1,0 +1,28 @@
+# Local evaluator only: the Participant is built from the root Dockerfile.
+ARG SIM_IMAGE=registry.cookcloud.ru/go1-hackathon-remote-stage/go1-sim:v1.0
+FROM ${SIM_IMAGE}
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+COPY contact_probe.cpp /tmp/t5_contact_probe.cpp
+RUN g++ $(pkg-config --cflags gazebo) -std=c++17 -O2 -fPIC -shared \
+      -DT5_CONTACT_WORLD_PLUGIN /tmp/t5_contact_probe.cpp $(pkg-config --libs gazebo) \
+      -o /usr/local/lib/libt5_contact_probe.so \
+    && rm /tmp/t5_contact_probe.cpp
+RUN source /etc/go1_sim_env.sh \
+    && worlds="$(ros2 pkg prefix --share go1_simulation)/worlds" \
+    && python3 - "$worlds" <<'PY'
+from pathlib import Path
+import sys
+
+snippet = '''    <plugin name="t5_contact_probe" filename="/usr/local/lib/libt5_contact_probe.so">
+      <log_path>/tmp/t5-physics-contacts.log</log_path>
+    </plugin>
+'''
+for name in ('course_w10', 'course_w20'):
+    path = Path(sys.argv[1]) / (name + '.world')
+    source = path.read_text()
+    closing = '  </world>\n'
+    if source.count(closing) != 1:
+        raise ValueError(f'Unexpected world format: {path}')
+    path.write_text(source.replace(closing, snippet + closing, 1))
+PY
+ENV T5_CONTACT_WORLD_PLUGIN=1

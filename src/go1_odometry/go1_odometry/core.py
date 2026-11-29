@@ -156,6 +156,12 @@ class OdometryEstimator:
         self.weights = np.zeros(4)
         self.rejected = 0              # счётчик отброшенных (NaN/Inf) входов
 
+    def break_integration(self):
+        """Re-anchor the next leg integration step without changing pose or heading."""
+        self._prev = None
+        self.lin_vel.fill(0.0)
+        self.ang_vel.fill(0.0)
+
     # ------------------------------------------------------------ входы
     def set_imu(self, t, quat, gyro=None):
         qn = quat_normalize(quat) if all_finite(quat) else None

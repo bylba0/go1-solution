@@ -1,0 +1,152 @@
+bt_navigator:
+  ros__parameters:
+    use_sim_time: true
+    global_frame: map
+    robot_base_frame: trunk
+    odom_topic: /odom
+    bt_loop_duration: 10
+    default_server_timeout: 100
+    wait_for_service_timeout: 4000
+    plugin_lib_names:
+      - t5_mission_bt
+      # Humble also loads the NavigateThroughPoses tree at activation.
+      - nav2_compute_path_through_poses_action_bt_node
+      - nav2_follow_path_action_bt_node
+
+bt_navigator_navigate_to_pose_rclcpp_node:
+  ros__parameters:
+    use_sim_time: true
+
+bt_navigator_navigate_through_poses_rclcpp_node:
+  ros__parameters:
+    use_sim_time: true
+
+planner_server:
+  ros__parameters:
+    use_sim_time: true
+    expected_planner_frequency: 2.0
+    planner_plugins: [GridBased, KnownFree]
+    GridBased:
+      plugin: nav2_navfn_planner/NavfnPlanner
+      use_astar: true
+      allow_unknown: true
+      tolerance: 0.08
+      use_final_approach_orientation: false
+    KnownFree:
+      plugin: nav2_navfn_planner/NavfnPlanner
+      use_astar: true
+      allow_unknown: false
+      tolerance: 0.08
+      use_final_approach_orientation: false
+
+controller_server:
+  ros__parameters:
+    use_sim_time: true
+    controller_frequency: 20.0
+    odom_topic: /odom
+    min_x_velocity_threshold: 0.008
+    min_y_velocity_threshold: 0.008
+    min_theta_velocity_threshold: 0.008
+    publish_zero_velocity: true
+    failure_tolerance: 0.7
+    progress_checker_plugin: course_progress
+    goal_checker_plugins: [course_goal_checker, frontier_goal_checker]
+    controller_plugins: [FollowPath]
+    course_progress:
+      plugin: nav2_controller::SimpleProgressChecker
+      required_movement_radius: 0.08
+      movement_time_allowance: 12.0
+    course_goal_checker:
+      plugin: nav2_controller::SimpleGoalChecker
+      stateful: false
+      xy_goal_tolerance: 0.22
+      yaw_goal_tolerance: 0.22
+    frontier_goal_checker:
+      plugin: nav2_controller::SimpleGoalChecker
+      stateful: false
+      xy_goal_tolerance: 0.08
+      yaw_goal_tolerance: 3.141592653589793
+    FollowPath:
+      plugin: nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController
+      desired_linear_vel: 0.20
+      lookahead_dist: 0.35
+      min_lookahead_dist: 0.28
+      max_lookahead_dist: 0.40
+      lookahead_time: 1.5
+      use_velocity_scaled_lookahead_dist: true
+      rotate_to_heading_angular_vel: 0.42
+      rotate_to_heading_min_angle: 0.55
+      transform_tolerance: 0.16
+      min_approach_linear_velocity: 0.07
+      approach_velocity_scaling_dist: 0.55
+      use_collision_detection: true
+      max_allowed_time_to_collision_up_to_carrot: 0.8
+      use_regulated_linear_velocity_scaling: true
+      use_cost_regulated_linear_velocity_scaling: true
+      regulated_linear_scaling_min_radius: 0.65
+      regulated_linear_scaling_min_speed: 0.08
+      use_rotate_to_heading: true
+      # RPP derives the first turn command from acceleration / controller rate.
+      # 0.12 rad/s clears the raised CHAMP stance's turn deadband; the guard
+      # still limits the published acceleration and checks the swept footprint.
+      max_angular_accel: 2.4
+      allow_reversing: false
+      use_interpolation: true
+      cost_scaling_dist: 0.27
+      cost_scaling_gain: 0.65
+      inflation_cost_scaling_factor: 5.0
+
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      use_sim_time: true
+      global_frame: odom
+      robot_base_frame: trunk
+      transform_tolerance: 0.3
+      update_frequency: 12.0
+      publish_frequency: 4.0
+      rolling_window: true
+      width: 4
+      height: 4
+      resolution: 0.05
+      footprint: '[[0.29, 0.21], [0.29, -0.21], [-0.34, -0.21], [-0.34, 0.21]]'
+      footprint_padding: 0.01
+      plugins: [obstacles, inflation]
+      obstacles:
+        plugin: nav2_costmap_2d::ObstacleLayer
+        observation_sources: lidar
+        lidar:
+          topic: /t5/scan
+          data_type: LaserScan
+          marking: true
+          clearing: true
+          inf_is_valid: true
+          obstacle_max_range: 3.0
+          raytrace_max_range: 3.5
+      inflation:
+        plugin: nav2_costmap_2d::InflationLayer
+        cost_scaling_factor: 5.0
+        inflation_radius: 0.30
+
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      use_sim_time: true
+      global_frame: map
+      robot_base_frame: trunk
+      transform_tolerance: 0.35
+      update_frequency: 4.0
+      publish_frequency: 2.0
+      track_unknown_space: true
+      resolution: 0.05
+      footprint: '[[0.29, 0.21], [0.29, -0.21], [-0.34, -0.21], [-0.34, 0.21]]'
+      footprint_padding: 0.01
+      plugins: [online_map, inflation]
+      online_map:
+        plugin: nav2_costmap_2d::StaticLayer
+        map_topic: /map
+        map_subscribe_transient_local: true
+      inflation:
+        plugin: nav2_costmap_2d::InflationLayer
+        cost_scaling_factor: 4.0
+        inflation_radius: 0.31

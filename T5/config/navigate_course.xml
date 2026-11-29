@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<root main_tree_to_execute="NavigateCourse">
+  <BehaviorTree ID="NavigateCourse">
+    <!-- Only bt_navigator writes goal; only a validated course route becomes path. -->
+    <CourseMission goal="{goal}" target="{course_target}" planner="{course_planner}"
+                   route="{course_route}" path="{path}" goal_checker="{course_goal_checker}">
+      <CourseComputePath goal="{course_target}" planner_id="{course_planner}"
+                         route="{course_route}" server_timeout="500"/>
+      <CourseFollowPath path="{path}" controller_id="FollowPath"
+                        goal_checker_id="{course_goal_checker}" server_timeout="500"/>
+    </CourseMission>
+  </BehaviorTree>
+</root>
